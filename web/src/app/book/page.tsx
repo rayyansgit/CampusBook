@@ -1,7 +1,8 @@
 'use client';
 // Wireframes p.5 (form), p.6 (confirmed / pending), p.7 (slot not available).
 // FR-BKG-03..06, FR-APR-02 (pending holds the slot), FR-CON-03 (nearby slots). URL: /book/?id=<uuid>[&date&start&end]
-// Recurring + quota line are later sprints (flags.recurring / flags.quotas). Waitlist box: flags.waitlist.
+// FR-BKG-10 change time: /book/?id=<resource>&change=<booking id>&date&start&end (old slot kept if the new one fails).
+// Recurring tab (FR-BKG-11/12) behind flags.recurring. Quota line: flags.quotas. Waitlist box: flags.waitlist.
 import { Suspense, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -16,8 +17,12 @@ import {
 import { addDays, fmtDate, fmtRange, fromMinutes, toISO, toMinutes, todayLocal } from '@/lib/time';
 import type { Booking } from '@/lib/types';
 import { Alert, Button, Field, Loading, PageHeader, inputCls } from '@/components/ui';
+import RecurringPanel from '@/components/booking/RecurringPanel';
+import QuotaList from '@/components/QuotaList';
+import JoinWaitlist from '@/components/booking/JoinWaitlist';
+import { flags } from '@/lib/flags';
 
-type Unavailable = { reason: string; nearby: Window[]; similar: { r: ResourceWithCategory; w: Window }[] };
+type Unavailable = { reason: string; taken: boolean; nearby: Window[]; similar: { r: ResourceWithCategory; w: Window }[] };
 
 function defaultLength(r: ResourceWithCategory): number {
   const want = Math.min(Math.max(r.min_minutes, 60), r.max_minutes);
@@ -27,6 +32,7 @@ function defaultLength(r: ResourceWithCategory): number {
 function BookingFlow() {
   const params = useSearchParams();
   const id = params.get('id') ?? '';
+  const changeId = params.get('change');
   const router = useRouter();
   const { profile } = useAuth();
 
@@ -41,9 +47,11 @@ function BookingFlow() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Booking | null>(null);
   const [unavailable, setUnavailable] = useState<Unavailable | null>(null);
+  const [mode, setMode] = useState<'once' | 'recurring'>('once');
+  const [seriesDates, setSeriesDates] = useState<number | null>(null); // how many dates a new series got
 
   useEffect(() => {
-    setRes(undefined); setDone(null); setUnavailable(null); setError(null);
+    setRes(undefined); setDone(null); setSeriesDates(null); setUnavailable(null); setError(null);
     setDate(params.get('date') ?? todayLocal());
     setStart(params.get('start') ?? '');
     setEnd(params.get('end') ?? '');
@@ -86,7 +94,7 @@ function BookingFlow() {
   const needsApproval = effectiveMode(res, profile, large) === 'approval';
   const lastDate = lastBookableDate(res);
 
-  async function findAlternatives(reason: string) {
+  async function findAlternatives(reason: string, taken: boolean) {
     if (!res) return;
     const minutes = toMinutes(end) - toMinutes(start);
     const sameDay = (await getAvailability(res.id, toISO(date, '00:00'), toISO(addDays(date, 1), '00:00')).catch(() => []));
@@ -112,25 +120,27 @@ function BookingFlow() {
       if (busy && busy.length === 0) similar.push({ r: o, w: { date, start, end } });
       if (similar.length === 3) break;
     }
-    setUnavailable({ reason, nearby: [...nearSame, ...nearNext], similar });
+    setUnavailable({ reason, taken, nearby: [...nearSame, ...nearNext], similar });
   }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!res) return;
+    if (!res || mode === 'recurring') return;
     setError(null);
     if (needsApproval && !purpose.trim()) { setError(friendlyError('PURPOSE_REQUIRED')); return; }
     setBusy(true);
-    const { data, error: err } = await supabase.rpc('create_booking', {
-      p_resource: res.id,
-      p_start: toISO(date, start),
-      p_end: toISO(date, end),
-      p_attendees: attendees,
-      p_purpose: purpose.trim() || null,
-    });
+    const { data, error: err } = changeId
+      ? await supabase.rpc('change_booking', { p_booking: changeId, p_start: toISO(date, start), p_end: toISO(date, end) })
+      : await supabase.rpc('create_booking', {
+        p_resource: res.id,
+        p_start: toISO(date, start),
+        p_end: toISO(date, end),
+        p_attendees: attendees,
+        p_purpose: purpose.trim() || null,
+      });
     if (err) {
-      if (err.message.includes('SLOT_TAKEN')) await findAlternatives('Already booked or on hold for someone else.');
-      else if (err.message.includes('BLACKOUT')) await findAlternatives('This time is blocked (maintenance, exams or an event).');
+      if (err.message.includes('SLOT_TAKEN')) await findAlternatives('Already booked or on hold for someone else.', true);
+      else if (err.message.includes('BLACKOUT')) await findAlternatives('This time is blocked (maintenance, exams or an event).', false);
       else setError(friendlyError(err));
       setBusy(false);
       return;
@@ -150,7 +160,7 @@ function BookingFlow() {
         <div className={`flex h-24 w-24 items-center justify-center rounded-full border-4 text-4xl ${pending ? 'border-amber-400 text-amber-500' : 'border-green-600 text-green-600'}`}>
           {pending ? '...' : '✓'}
         </div>
-        <h1 className="mt-4 text-2xl font-semibold">{pending ? 'Request sent' : 'Confirmed'}</h1>
+        <h1 className="mt-4 text-2xl font-semibold">{changeId ? (pending ? 'New time requested' : 'Booking moved') : pending ? 'Request sent' : 'Confirmed'}</h1>
         <p className="mt-1 text-sm text-gray-600">Ref: <b>{done.reference}</b></p>
         <div className="mt-6 w-full rounded-lg border border-gray-200 bg-white p-4 text-left text-sm">
           <p className="font-medium">{res.name}</p>
@@ -165,6 +175,16 @@ function BookingFlow() {
           <Link href="/bookings/" className="block rounded-md bg-gray-900 py-2.5 text-sm font-medium text-white">My bookings</Link>
           <Link href="/browse/" className="block rounded-md border border-gray-300 bg-white py-2.5 text-sm font-medium">Done</Link>
         </div>
+      </div>
+    );
+  }
+
+  if (seriesDates !== null) {
+    return (
+      <div className="space-y-3 pt-10 text-center">
+        <h1 className="text-2xl font-semibold">{needsApproval ? 'Series requested' : 'Series booked'}</h1>
+        <p className="text-sm text-gray-600">{res.name}: {seriesDates} date{seriesDates === 1 ? '' : 's'}, {start}-{end}{needsApproval ? '. Each date waits for admin approval.' : '.'}</p>
+        <Link href="/bookings/" className="block rounded-md bg-gray-900 py-2.5 text-sm font-medium text-white">My bookings</Link>
       </div>
     );
   }
@@ -202,6 +222,10 @@ function BookingFlow() {
             </button>
           ))}
         </div>
+
+        {flags.waitlist && unavailable.taken && !changeId && (
+          <JoinWaitlist resourceId={res.id} startIso={toISO(date, start)} endIso={toISO(date, end)} attendees={attendees} purpose={purpose} />
+        )}
       </>
     );
   }
@@ -213,14 +237,26 @@ function BookingFlow() {
 
   return (
     <>
-      <PageHeader title="New booking" back={`/resource/?id=${res.id}`} />
+      <PageHeader title={changeId ? 'Change booking' : 'New booking'} back={changeId ? '/bookings/' : `/resource/?id=${res.id}`} />
+      {changeId && <div className="mb-4"><Alert kind="info">Pick the new time. Your current slot is kept until the new one is confirmed.</Alert></div>}
       <form onSubmit={onSubmit} className="space-y-4">
         <div className="rounded-md bg-gray-100 px-3 py-2.5 text-sm">
           {res.name}{res.building ? ` - ${res.building}` : ''} <span className="text-gray-500">(cap {res.capacity})</span>
         </div>
         {needsApproval && <Alert kind="info">This booking needs admin approval. Your slot is held while you wait.</Alert>}
 
-        <Field label="Date" htmlFor="date">
+        {flags.recurring && !changeId && (
+          <div className="grid grid-cols-2 overflow-hidden rounded-md border border-gray-300 text-sm" role="tablist">
+            {(['once', 'recurring'] as const).map((m) => (
+              <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
+                className={`py-2 ${mode === m ? 'bg-gray-900 text-white' : 'bg-white'}`}>
+                {m === 'once' ? 'One-off' : 'Recurring'}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <Field label={mode === 'recurring' ? 'First date' : 'Date'} htmlFor="date">
           <input id="date" type="date" required min={todayLocal()} max={lastDate} value={date}
             onChange={(e) => setDate(e.target.value)} className={inputCls} />
         </Field>
@@ -236,6 +272,7 @@ function BookingFlow() {
             </select>
           </Field>
         </div>
+        {flags.quotas && <QuotaList resourceId={res.id} date={date} />}
         <Field label="Attendees" htmlFor="attendees" hint={`Up to ${res.capacity}`}>
           <input id="attendees" type="number" min={1} max={res.capacity} required value={attendees}
             onChange={(e) => setAttendees(Math.max(1, Number(e.target.value) || 1))} className={`${inputCls} max-w-[8rem]`} />
@@ -245,10 +282,15 @@ function BookingFlow() {
             placeholder={needsApproval ? 'What is the booking for? The admin sees this.' : ''} className={inputCls} />
         </Field>
 
-        {error && <Alert>{error}</Alert>}
-        <Button type="submit" disabled={busy || !start || !end} className="w-full py-3">
-          {busy ? 'Booking...' : needsApproval ? 'Send request' : 'Confirm booking'}
-        </Button>
+        {mode === 'recurring' ? (
+          <RecurringPanel resourceId={res.id} date={date} start={start} end={end} attendees={attendees} purpose={purpose}
+            needsApproval={needsApproval} onBack={() => setMode('once')} onBooked={setSeriesDates} />
+        ) : (<>
+          {error && <Alert>{error}</Alert>}
+          <Button type="submit" disabled={busy || !start || !end} className="w-full py-3">
+            {busy ? 'Saving...' : changeId ? 'Move booking' : needsApproval ? 'Send request' : 'Confirm booking'}
+          </Button>
+        </>)}
       </form>
     </>
   );
