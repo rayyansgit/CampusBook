@@ -1,12 +1,14 @@
 'use client';
 // Wireframe p.13. Approval queue (FR-APR-03), approve / reject with mandatory reason (FR-APR-04, 05).
+// Urgent requests first (FR-APR-09), decide a whole series or one date (FR-APR-10).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { friendlyError } from '@/lib/errors';
+import { getSettings, runHousekeeping } from '@/lib/settings';
 import { APPROVALS_CHANGED } from '@/lib/events';
 import { fmtRange, timeAgo } from '@/lib/time';
 import type { Booking, UserRole } from '@/lib/types';
-import { Alert, Button, Empty, Field, Loading, inputBase, inputCls, roleLabel } from '@/components/ui';
+import { Alert, Button, Empty, Field, Loading, Pill, inputBase, inputCls, roleLabel } from '@/components/ui';
 
 type Row = Booking & {
   resources: { name: string; capacity: number } | null;
@@ -17,6 +19,8 @@ export default function ApprovalsPage() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState('');
+  const [wholeSeries, setWholeSeries] = useState(false);
+  const [alertHours, setAlertHours] = useState(48);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -26,6 +30,7 @@ export default function ApprovalsPage() {
   const [fWhen, setFWhen] = useState<'all' | 'week' | 'today'>('all');
 
   const load = useCallback(async () => {
+    await runHousekeeping(); // expires requests whose start time has passed
     const { data, error: err } = await supabase.from('bookings')
       .select('*, resources(name, capacity), requester:profiles!bookings_user_id_fkey(full_name, email, role, society)')
       .eq('status', 'pending_approval')
@@ -35,6 +40,10 @@ export default function ApprovalsPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { getSettings(['pending_alert_hours']).then((v) => setAlertHours(Number(v.pending_alert_hours ?? 48))); }, []);
+
+  const urgent = (r: Row) => new Date(r.start_at).getTime() - Date.now() <= alertHours * 3600e3;
+  const urgentCount = (rows ?? []).filter(urgent).length;
 
   const resourceNames = useMemo(() => Array.from(new Set((rows ?? []).map((r) => r.resources?.name).filter(Boolean) as string[])).sort(), [rows]);
 
@@ -50,16 +59,22 @@ export default function ApprovalsPage() {
   }, [rows, fResource, fRole, fRequester, fWhen]);
 
   const current = shown.find((r) => r.id === selected) ?? null;
+  const siblings = current?.series_id ? (rows ?? []).filter((r) => r.series_id === current.series_id).length : 0;
 
   async function decide(approve: boolean) {
     if (!current) return;
     setError(null);
     if (!approve && !note.trim()) { setError(friendlyError('REASON_REQUIRED')); return; }
     setBusy(true);
-    const { error: err } = await supabase.rpc('decide_booking', { p_booking: current.id, p_approve: approve, p_note: note.trim() || null });
+    const all = wholeSeries && siblings > 1;
+    const decision = { p_approve: approve, p_note: note.trim() || null };
+    const { error: err } = all
+      ? await supabase.rpc('decide_series', { p_series: current.series_id, ...decision })
+      : await supabase.rpc('decide_booking', { p_booking: current.id, ...decision });
     setBusy(false);
     if (err) { setError(friendlyError(err)); await load(); return; }
-    setFlash(`${current.reference} ${approve ? 'approved' : 'rejected'}.`);
+    setFlash(`${all ? `All ${siblings} dates of the series` : current.reference} ${approve ? 'approved' : 'rejected'}.`);
+    setWholeSeries(false);
     setSelected(null);
     setNote('');
     window.dispatchEvent(new Event(APPROVALS_CHANGED));
@@ -86,6 +101,9 @@ export default function ApprovalsPage() {
         </select>
       </div>
 
+      {urgentCount > 0 && (
+        <div className="mt-3"><Alert>{urgentCount} request{urgentCount === 1 ? ' starts' : 's start'} within {alertHours} hours and {urgentCount === 1 ? 'is' : 'are'} still undecided. Undecided requests expire at their start time.</Alert></div>
+      )}
       {flash && <div className="mt-3"><Alert kind="success">{flash}</Alert></div>}
 
       <div className="mt-4 grid gap-4 xl:grid-cols-[1fr_22rem]">
@@ -97,10 +115,10 @@ export default function ApprovalsPage() {
               </thead>
               <tbody>
                 {shown.map((r) => (
-                  <tr key={r.id} onClick={() => { setSelected(r.id); setNote(''); setError(null); setFlash(null); }}
+                  <tr key={r.id} onClick={() => { setSelected(r.id); setNote(''); setWholeSeries(false); setError(null); setFlash(null); }}
                     className={`cursor-pointer border-b last:border-0 hover:bg-gray-50 ${selected === r.id ? 'bg-gray-100' : ''}`}>
                     <td className="whitespace-nowrap px-3 py-2 font-mono text-xs">{r.reference}</td>
-                    <td className="px-3 py-2">{r.resources?.name}</td>
+                    <td className="px-3 py-2">{r.resources?.name} {r.series_id && <Pill>Series</Pill>} {urgent(r) && <Pill tone="red">Urgent</Pill>}</td>
                     <td className="whitespace-nowrap px-3 py-2">{fmtRange(r.start_at, r.end_at)}</td>
                     <td className="px-3 py-2">{r.requester?.society || r.requester?.full_name || r.requester?.email}</td>
                     <td className="px-3 py-2">{r.requester ? roleLabel[r.requester.role] : ''}</td>
@@ -128,6 +146,12 @@ export default function ApprovalsPage() {
                 <p className="whitespace-pre-wrap text-gray-700">{current.purpose || '-'}</p>
               </div>
               <p className="text-xs text-gray-500">Slot held - no one else can book it while this is pending.</p>
+              {siblings > 1 && (
+                <label className="flex items-start gap-2 rounded-md border border-gray-300 p-2">
+                  <input type="checkbox" className="mt-1" checked={wholeSeries} onChange={(e) => setWholeSeries(e.target.checked)} />
+                  <span>Decide all {siblings} waiting dates of this series together</span>
+                </label>
+              )}
               <Field label="Note / reason (required to reject)" htmlFor="note">
                 <textarea id="note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} />
               </Field>
