@@ -1,11 +1,12 @@
 'use client';
-// Wireframe p.1. FR-ACC-01 (IBA email only), FR-ACC-03 (password sign-in).
+// Wireframe p.1. FR-ACC-01 (IBA email only), FR-ACC-03 (password sign-in), NFR-SEC-03 (limit failed sign-ins).
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { useAuth, useRedirectIfSignedIn } from '@/lib/auth';
 import { friendlyError } from '@/lib/errors';
+import { recordFailure, recordSuccess, waitSeconds } from '@/lib/throttle';
 import { Alert, Button, Field, inputCls } from '@/components/ui';
 
 export default function LoginPage() {
@@ -21,10 +22,17 @@ export default function LoginPage() {
     e.preventDefault();
     setError(null);
     clearNotice();
+    const wait = waitSeconds();
+    if (wait > 0) { setError(`Too many failed sign-ins. Try again in ${wait < 60 ? `${wait} seconds` : `${Math.ceil(wait / 60)} minutes`}, or reset your password.`); return; }
     setBusy(true);
     const { error: err } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
     setBusy(false);
-    if (err) { setError(friendlyError(err)); return; }
+    if (err) {
+      if (err.code === 'invalid_credentials') recordFailure();
+      setError(friendlyError(err));
+      return;
+    }
+    recordSuccess();
     router.replace('/');
   }
 
