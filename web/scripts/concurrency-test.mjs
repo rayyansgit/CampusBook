@@ -20,7 +20,7 @@ const start = d.toISOString(); const end = new Date(d.getTime() + 3600e3).toISOS
 const users = [];
 for (let i = 0; i < N; i++) {
   const email = `loadtest${i}@khi.iba.edu.pk`; const password = 'LoadTest-12345';
-  const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: 'Load Test', phone: `0301${String(i).padStart(7, '0')}` } });
   if (error && !/already/i.test(error.message)) throw error;
   users.push({ email, password, id: data?.user?.id });
 }

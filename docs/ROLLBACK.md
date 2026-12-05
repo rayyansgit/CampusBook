@@ -23,6 +23,8 @@ Each migration has an undo in `supabase/rollback/`.
 - Bad function/policy: run the matching `...down.sql`, fix the migration file, run the migration again.
 - Everything is a mess: in the SQL Editor run all rollback files **newest first** (0004 -> 0003 -> 0002 -> 0001), then migrations oldest first, then `seed.sql`. This **deletes all dev data** - fine for dev, never for the demo project.
 - Signup rejected unexpectedly: run `rollback/20261118000002_down.sql` (removes the domain trigger). The client-side check still blocks non-IBA emails in the UI. Then fix and re-run migration 0002.
+- Undo all of Sprint 2: run `rollback/20261207000026_down.sql` down to `...0001_down.sql`, newest first, then `migrations/20261118000004_booking_functions.sql` once more (it brings back `create_booking`, `cancel_booking`, `decide_booking` and `get_availability`). Bookings stay; waitlists, reviews, complaints, quotas, phone numbers and the audit log are deleted.
+- Redeploying a Sprint 1 version of the site while the Sprint 2 migrations are in: everything works except registration, which then needs a phone number the old form does not ask for.
 - Before any risky change, tell the team; they may lose test data.
 - Migrations are **never edited after the team has applied them** once Sprint 1 is past CP1: add a new numbered file instead (`20261118000005_fix_x.sql`) plus its down file.
 
