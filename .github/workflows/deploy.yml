@@ -39,9 +39,9 @@ jobs:
           NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          NEXT_PUBLIC_FLAG_WAITLIST: "false"
-          NEXT_PUBLIC_FLAG_RECURRING: "false"
-          NEXT_PUBLIC_FLAG_QUOTAS: "false"
+          NEXT_PUBLIC_FLAG_WAITLIST: "true"
+          NEXT_PUBLIC_FLAG_RECURRING: "true"
+          NEXT_PUBLIC_FLAG_QUOTAS: "true"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/out

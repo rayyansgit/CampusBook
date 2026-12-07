@@ -57,6 +57,17 @@ export default function CatalogPage() {
 
   const saved = async (msg: string) => { setFlash(msg); setPanel(null); await load(); };
 
+  /** '24, 1' -> [24, 1]. Empty means no reminders (FR-NOT-03). */
+  async function setReminders(c: Category, text: string) {
+    const hours = text.split(/[\s,]+/).filter(Boolean).map(Number);
+    if (hours.join() === c.reminder_hours.join()) return;
+    if (hours.some((h) => !Number.isInteger(h) || h < 1 || h > 336)) { setError('Reminders are whole hours from 1 to 336, such as 24, 1.'); return; }
+    const { error: err } = await supabase.from('categories').update({ reminder_hours: hours }).eq('id', c.id);
+    if (err) { setError(friendlyError(err)); return; }
+    setError(null); setFlash(`${c.name}: reminders saved.`);
+    await load();
+  }
+
   async function setCategoryMode(c: Category, mode: ApprovalMode) {
     setError(null);
     const { error: err } = await supabase.from('categories').update({ default_approval: mode }).eq('id', c.id);
@@ -101,7 +112,7 @@ export default function CatalogPage() {
       {flash && <div className="mt-3"><Alert kind="success">{flash}</Alert></div>}
       {error && <div className="mt-3"><Alert>{error}</Alert></div>}
 
-      <div className="mt-4 grid items-start gap-4 xl:grid-cols-[1fr_24rem]">
+      <div className="mt-4 grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="space-y-4">
           <div className="overflow-x-auto rounded-lg border border-gray-300 bg-white">
             {resources === null ? <Loading /> : shown.length === 0 ? <div className="p-4"><Empty>No resources match.</Empty></div> : (
@@ -119,7 +130,7 @@ export default function CatalogPage() {
                         <td className="px-3 py-2">{catById[r.category_id]?.name}</td>
                         <td className="px-3 py-2">{r.building}</td>
                         <td className="px-3 py-2">{r.capacity}</td>
-                        <td className="px-3 py-2">{mode === 'approval' ? 'Required' : 'Auto'}{r.approval_mode === null && <span className="text-xs text-gray-400"> (cat.)</span>}</td>
+                        <td className="px-3 py-2">{mode === 'approval' ? 'Required' : 'Auto'}{r.approval_mode === null && <span className="text-xs text-gray-600"> (cat.)</span>}</td>
                         <td className="px-3 py-2"><Pill tone={tone}>{label}</Pill></td>
                         <td className="px-3 py-2 text-right">
                           <button onClick={() => { setPanel({ kind: 'resource', id: r.id }); setFlash(null); }} className="underline">
@@ -152,11 +163,14 @@ export default function CatalogPage() {
           </section>
 
           <section className="rounded-lg border border-gray-300 bg-white p-3 text-sm">
-            <h2 className="mb-2 font-medium">Categories - default approval</h2>
+            <h2 className="mb-2 font-medium">Categories - default approval and reminders</h2>
             <ul className="divide-y">
               {categories.map((c) => (
-                <li key={c.id} className="flex items-center justify-between gap-2 py-1.5">
-                  <span>{c.name}</span>
+                <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                  <span className="flex-1">{c.name}</span>
+                  <label className="flex items-center gap-1 text-xs">Remind (hours before)
+                    <input key={c.reminder_hours.join()} defaultValue={c.reminder_hours.join(', ')} placeholder="none" onBlur={(e) => setReminders(c, e.target.value)} className={`${inputBase} w-20 py-1`} />
+                  </label>
                   <select aria-label={`${c.name} approval`} value={c.default_approval} onChange={(e) => setCategoryMode(c, e.target.value as ApprovalMode)}
                     className={`${inputBase} w-auto py-1`}>
                     <option value="auto">Auto-confirm</option>

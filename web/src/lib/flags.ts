@@ -1,8 +1,8 @@
-// Feature flags = the "undo switch". Anything half-finished is hidden behind a flag, so main always deploys.
-// Flip via env (NEXT_PUBLIC_FLAG_*) in .env.local or deploy.yml - no code change needed.
-const on = (v?: string) => v === 'true';
+// Feature flags = the "undo switch". A feature can be hidden again without a code change by setting
+// its NEXT_PUBLIC_FLAG_* to "false" in .env.local or deploy.yml. Sprint 2 features are on by default.
+const on = (v?: string) => v !== 'false';
 export const flags = {
-  waitlist: on(process.env.NEXT_PUBLIC_FLAG_WAITLIST),   // Sprint 3
-  recurring: on(process.env.NEXT_PUBLIC_FLAG_RECURRING), // Sprint 3
-  quotas: on(process.env.NEXT_PUBLIC_FLAG_QUOTAS),       // Sprint 3
+  waitlist: on(process.env.NEXT_PUBLIC_FLAG_WAITLIST),
+  recurring: on(process.env.NEXT_PUBLIC_FLAG_RECURRING),
+  quotas: on(process.env.NEXT_PUBLIC_FLAG_QUOTAS),
 };

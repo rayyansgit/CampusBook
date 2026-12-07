@@ -14,6 +14,7 @@ import {
 import { addDays, fmtDate, fromMinutes, toISO, todayLocal } from '@/lib/time';
 import type { AvailabilitySlot } from '@/lib/types';
 import { Alert, Loading, PageHeader, Pill } from '@/components/ui';
+import ResourceRating from '@/components/ResourceRating';
 
 type Cell = 'free' | 'booked' | 'hold' | 'blocked' | 'past';
 const cellCls: Record<Cell, string> = {
@@ -21,7 +22,7 @@ const cellCls: Record<Cell, string> = {
   booked: 'border-gray-700 bg-gray-700 text-white',
   hold: 'border-gray-400 bg-[repeating-linear-gradient(45deg,#e5e7eb_0,#e5e7eb_6px,#fff_6px,#fff_12px)] text-gray-700',
   blocked: 'border-gray-300 bg-gray-200 text-gray-600',
-  past: 'border-gray-200 bg-gray-50 text-gray-400',
+  past: 'border-gray-200 bg-gray-50 text-gray-600',
 };
 
 function ResourceDetail() {
@@ -94,7 +95,7 @@ function ResourceDetail() {
           {res.description && <p className="text-gray-700">{res.description}</p>}
           {res.rules_text && <p className="text-gray-700">{res.rules_text}</p>}
           <p className="mt-1 text-xs text-gray-500">
-            Open {res.open_time.slice(0, 5)}-{res.close_time.slice(0, 5)} - {res.min_minutes}-{res.max_minutes} min per booking - book up to {res.advance_days} days ahead
+            Open {res.open_time.slice(0, 5)}-{res.close_time.slice(0, 5)} - {res.min_minutes}-{res.max_minutes} min per booking - {res.buffer_minutes > 0 ? `${res.buffer_minutes} min gap between bookings` : 'back-to-back allowed'} - book up to {res.advance_days} days ahead
           </p>
         </section>
       )}
@@ -137,6 +138,8 @@ function ResourceDetail() {
           <span key={c} className="flex items-center gap-1"><span className={`inline-block h-3 w-4 rounded-sm border ${cellCls[c]}`} />{c}</span>
         ))}
       </div>
+
+      <ResourceRating resourceId={res.id} />
 
       {bookable && (
         <Link href={`/book/?id=${res.id}&date=${day}`} className="mt-5 block rounded-md bg-gray-900 py-3 text-center text-sm font-medium text-white hover:bg-gray-800">

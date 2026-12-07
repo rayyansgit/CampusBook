@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "postbuild": "node scripts/csp.mjs",
     "typecheck": "tsc --noEmit",
     "test:concurrency": "node scripts/concurrency-test.mjs"
   },

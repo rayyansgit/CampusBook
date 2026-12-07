@@ -1,0 +1,2 @@
+-- Undo 20261207000026_core_grants.sql
+-- Nothing to do: on older projects these grants were already there, and taking them away would break Sprint 1.

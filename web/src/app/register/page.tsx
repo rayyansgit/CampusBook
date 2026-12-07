@@ -1,6 +1,6 @@
 'use client';
 // Wireframe p.2. FR-ACC-01 (IBA domains only), FR-ACC-02 (verify email with a 6-digit code),
-// FR-ACC-05 (role comes from the domain rule in the database, never from this form).
+// FR-ACC-05 (role comes from the domain rule in the database, never from this form), FR-ACC-10 (phone number).
 // The database trigger refuses non-IBA domains too; the check here only gives a faster, clearer message.
 import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { useRedirectIfSignedIn } from '@/lib/auth';
 import { friendlyError } from '@/lib/errors';
+import { normalizePhone } from '@/lib/phone';
 import { Alert, Button, Field, PageHeader, inputCls } from '@/components/ui';
 import CodeInput from '@/components/CodeInput';
 
@@ -18,6 +19,7 @@ export default function RegisterPage() {
   const router = useRouter();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [domains, setDomains] = useState<string[]>([]);
   const [step, setStep] = useState<'form' | 'verify'>('form');
@@ -49,13 +51,15 @@ export default function RegisterPage() {
       setError(`${friendlyError('DOMAIN_NOT_ALLOWED')} Allowed: ${domains.map((d) => '@' + d).join(', ')}`);
       return;
     }
+    const cleanPhone = normalizePhone(phone);
+    if (!cleanPhone) { setError(friendlyError('PHONE_INVALID')); return; }
     if (password.length < 8) { setError('Use a password of at least 8 characters.'); return; }
 
     setBusy(true);
     const { data, error: err } = await supabase.auth.signUp({
       email: cleanEmail,
       password,
-      options: { data: { full_name: name.trim() } },
+      options: { data: { full_name: name.trim(), phone: cleanPhone } },
     });
     setBusy(false);
     if (err) { setError(friendlyError(err)); return; }
@@ -98,6 +102,10 @@ export default function RegisterPage() {
           <input id="email" type="email" required autoComplete="email" placeholder="name@khi.iba.edu.pk" disabled={step === 'verify'}
             value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} />
         </Field>
+        <Field label="Phone number" htmlFor="phone" hint="Pakistani mobile, such as 0300-1234567. Used only to reach you about a booking.">
+          <input id="phone" type="tel" required autoComplete="tel" placeholder="03XX-XXXXXXX" disabled={step === 'verify'}
+            value={phone} onChange={(e) => setPhone(e.target.value)} className={inputCls} />
+        </Field>
         <Field label="Password" htmlFor="password" hint="At least 8 characters">
           <input id="password" type="password" required minLength={8} autoComplete="new-password" disabled={step === 'verify'}
             value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
@@ -116,7 +124,7 @@ export default function RegisterPage() {
           {error && <Alert>{error}</Alert>}
           <Button type="submit" disabled={busy || code.length !== 6} className="w-full py-2.5">{busy ? 'Verifying...' : 'Verify'}</Button>
           <div className="flex items-center justify-between text-sm">
-            <button type="button" onClick={onResend} disabled={cooldown > 0} className="underline disabled:text-gray-400 disabled:no-underline">
+            <button type="button" onClick={onResend} disabled={cooldown > 0} className="underline disabled:text-gray-600 disabled:no-underline">
               {cooldown > 0 ? `Resend code in ${cooldown}s` : 'Resend code'}
             </button>
             <button type="button" onClick={() => { setStep('form'); setCode(''); setError(null); }} className="underline">

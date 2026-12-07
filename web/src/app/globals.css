@@ -1,3 +1,12 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* NFR-USE-04: a visible focus ring for keyboard users, everywhere. NFR-RESP-01: nothing widens a 360 px screen. */
+@layer base {
+  :focus-visible { outline: 2px solid #111827; outline-offset: 2px; }
+  body { overflow-wrap: break-word; }
+  @media (max-width: 640px) {
+    input, select, textarea { font-size: 16px !important; } /* stops iOS zooming in on focus */
+  }
+}
